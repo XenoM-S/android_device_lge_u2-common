@@ -34,6 +34,10 @@ RECOVERY_FSTAB_VERSION = 2
 BOARD_UMS_LUNFILE := "/sys/devices/virtual/android_usb/android0/f_mass_storage/lun/file"
 TARGET_OTA_ASSERT_DEVICE := p760,p765,p768,p769,u2
 
+# Display
+TARGET_SCREEN_WIDTH := 540
+TARGET_SCREEN_HEIGHT := 960
+
 # EGL
 BOARD_EGL_CFG := device/lge/u2-common/egl.cfg
 TARGET_RUNNING_WITHOUT_SYNC_FRAMEWORK := true
