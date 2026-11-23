@@ -46,6 +46,15 @@
 
 #include "hdmi_audio_hal.h"
 
+/* cm-12.1 ships AUDIO_CHANNEL_OUT_SURROUND (and PENTA/6POINT1) only under
+   QCOM_HARDWARE; restore the KK-era definitions used by the LG HAL */
+#ifndef AUDIO_CHANNEL_OUT_SURROUND
+#define AUDIO_CHANNEL_OUT_SURROUND (AUDIO_CHANNEL_OUT_FRONT_LEFT | \
+                                    AUDIO_CHANNEL_OUT_FRONT_RIGHT | \
+                                    AUDIO_CHANNEL_OUT_FRONT_CENTER | \
+                                    AUDIO_CHANNEL_OUT_BACK_CENTER)
+#endif
+
 #define UNUSED(x) (void)(x)
 
 /* XXX TODO: Dynamically detect the HDMI card
@@ -105,7 +114,7 @@ size_t hdmi_out_get_buffer_size(const struct audio_stream *stream)
     struct pcm_config *config = &out->config;
     size_t ans;
 
-    ans = audio_stream_frame_size((struct audio_stream*)stream) * config->period_size;
+    ans = audio_stream_out_frame_size((const struct audio_stream_out *)stream) * config->period_size;
 
     TRACEM("stream=%p returning %u", stream, ans);
 
@@ -180,7 +189,7 @@ int hdmi_out_set_parameters(struct audio_stream *stream, const char *kv_pairs)
 #define SUPPORTS_ARR(spkalloc, profile) (((spkalloc) & (profile)) == (profile))
 
 char * hdmi_out_get_parameters(const struct audio_stream *stream,
-			 const char *keys)
+                         const char *keys)
 {
     struct str_parms *query = str_parms_create_str(keys);
     char *str;
@@ -250,13 +259,13 @@ end:
     return str;
 }
 int hdmi_out_add_audio_effect(const struct audio_stream *stream,
-			effect_handle_t effect)
+                        effect_handle_t effect)
 {
     TRACE();
     return 0;
 }
 int hdmi_out_remove_audio_effect(const struct audio_stream *stream,
-			   effect_handle_t effect)
+                           effect_handle_t effect)
 {
     TRACE();
     return 0;
@@ -323,7 +332,7 @@ static int hdmi_out_open_pcm(hdmi_out_t *out)
 }
 
 ssize_t hdmi_out_write(struct audio_stream_out *stream, const void* buffer,
-		 size_t bytes)
+                 size_t bytes)
 {
     hdmi_out_t *out = (hdmi_out_t*)stream;
     ssize_t ret;
@@ -349,17 +358,31 @@ ssize_t hdmi_out_write(struct audio_stream_out *stream, const void* buffer,
 }
 
 int hdmi_out_get_render_position(const struct audio_stream_out *stream,
-			   uint32_t *dsp_frames)
+                           uint32_t *dsp_frames)
 {
     TRACE();
     return -EINVAL;
 }
 
 int hdmi_out_get_next_write_timestamp(const struct audio_stream_out *stream,
-				int64_t *timestamp)
+                                int64_t *timestamp)
 {
     TRACE();
     return -EINVAL;
+}
+
+/* NEW IN AUDIO DEVICE API 3.0: hook for A/V sync.  No hardware presentation
+ * counter is tracked here, so report "not supported" and let AudioFlinger
+ * fall back to its own software accounting. */
+static int hdmi_out_get_presentation_position(const struct audio_stream_out *stream,
+                                        uint64_t *frames,
+                                        struct timespec *timestamp)
+{
+    UNUSED(stream);
+    UNUSED(frames);
+    UNUSED(timestamp);
+    TRACE();
+    return -ENOSYS;
 }
 
 
@@ -386,6 +409,7 @@ audio_stream_out_t hdmi_stream_out_descriptor = {
     .write = hdmi_out_write,
     .get_render_position = hdmi_out_get_render_position,
     .get_next_write_timestamp = hdmi_out_get_next_write_timestamp,
+    .get_presentation_position = hdmi_out_get_presentation_position,
 };
 
 /*****************************************************************
@@ -475,13 +499,18 @@ static size_t hdmi_adev_get_input_buffer_size(const audio_hw_device_t *dev,
         }                                       \
     }
 
+/* AUDIO DEVICE API 3.0: adds a trailing "address" argument, which qualifies
+ * "devices" for devices that need one (BT MAC, USB card numbers).  HDMI
+ * ignores it. */
 static int hdmi_adev_open_output_stream(audio_hw_device_t *dev,
                                         audio_io_handle_t handle,
                                         audio_devices_t devices,
                                         audio_output_flags_t flags,
                                         struct audio_config *config,
-                                        struct audio_stream_out **stream_out)
+                                        struct audio_stream_out **stream_out,
+                                        const char *address)
 {
+    UNUSED(address);
     hdmi_out_t *out = 0;
     struct pcm_config *pcm_config = 0;
     struct audio_config *a_config = 0;
@@ -575,12 +604,25 @@ static void hdmi_adev_close_output_stream(audio_hw_device_t *dev,
     free(stream_out);
 }
 
+/* AUDIO DEVICE API 3.0: adds "flags", "address" and "source" arguments.
+ * This HAL has no capture hardware, so everything is ignored. */
 static int hdmi_adev_open_input_stream(audio_hw_device_t *dev,
                                        audio_io_handle_t handle,
                                        audio_devices_t devices,
                                        struct audio_config *config,
-                                       struct audio_stream_in **stream_in)
+                                       struct audio_stream_in **stream_in,
+                                       audio_input_flags_t flags,
+                                       const char *address,
+                                       audio_source_t source)
 {
+    UNUSED(dev);
+    UNUSED(handle);
+    UNUSED(devices);
+    UNUSED(config);
+    UNUSED(stream_in);
+    UNUSED(flags);
+    UNUSED(address);
+    UNUSED(source);
     TRACE();
     return -ENOSYS;
 }

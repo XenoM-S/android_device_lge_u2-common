@@ -32,6 +32,7 @@
 #include <stdint.h>
 #include <sys/time.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 #include <cutils/log.h>
 #include <cutils/str_parms.h>
@@ -705,7 +706,7 @@ static void setup_stereo_to_mono_input_remix(struct omap_stream_in *in)
 
     if (br) {
         br->remix_func = remove_channels_from_buf;
-        br->sample_size = audio_stream_frame_size(&in->stream.common) / in->config.channels;
+        br->sample_size = audio_stream_in_frame_size(&in->stream) / in->config.channels;
         br->in_chans = 2;
         br->out_chans = 1;
     } else
@@ -1366,7 +1367,7 @@ static int get_playback_delay(struct omap_stream_out *out,
                        size_t frames,
                        struct echo_reference_buffer *buffer)
 {
-    size_t kernel_frames;
+    unsigned int kernel_frames;
     int status;
 
     LOGFUNC("%s(%p, %ul, %p)", __FUNCTION__, out, frames, buffer);
@@ -1417,7 +1418,7 @@ static size_t out_get_buffer_size(const struct audio_stream *stream)
     be a multiple of 16 frames */
     size_t size = (SHORT_PERIOD_SIZE * DEFAULT_OUT_SAMPLING_RATE) / out->config.rate;
     size = ((size + 15) / 16) * 16;
-    return size * audio_stream_frame_size((struct audio_stream *)stream);
+    return size * audio_stream_out_frame_size((const struct audio_stream_out *)stream);
 }
 
 static audio_channel_mask_t out_get_channels(const struct audio_stream *stream)
@@ -1572,7 +1573,7 @@ static ssize_t out_write(struct audio_stream_out *stream, const void* buffer,
     int ret;
     struct omap_stream_out *out = (struct omap_stream_out *)stream;
     struct omap_audio_device *adev = out->dev;
-    size_t frame_size = audio_stream_frame_size(&out->stream.common);
+    size_t frame_size = audio_stream_out_frame_size(&out->stream);
     size_t in_frames = bytes / frame_size;
     size_t out_frames = RESAMPLER_BUFFER_SIZE / frame_size;
     bool force_input_standby = false;
@@ -1657,7 +1658,7 @@ exit:
     pthread_mutex_unlock(&out->lock);
 
     if (ret != 0) {
-        usleep(bytes * 1000000 / audio_stream_frame_size(&stream->common) /
+        usleep(bytes * 1000000 / audio_stream_out_frame_size(stream) /
                out_get_sample_rate(&stream->common));
     }
 
@@ -1681,6 +1682,19 @@ static int out_get_render_position(const struct audio_stream_out *stream,
     LOGFUNC("%s(%p, %p)", __FUNCTION__, stream, dsp_frames);
 
     return -EINVAL;
+}
+
+/* NEW IN AUDIO DEVICE API 3.0: hooks for A/V sync.  This HAL has never
+ * tracked a hardware frame counter (out_get_render_position has always
+ * been unimplemented), so report "not supported" and let AudioFlinger
+ * fall back to its own software accounting. */
+static int out_get_presentation_position(const struct audio_stream_out *stream __unused,
+                                         uint64_t *frames __unused,
+                                         struct timespec *timestamp __unused)
+{
+    LOGFUNC("%s(%p, %p, %p)", __FUNCTION__, stream, frames, timestamp);
+
+    return -ENOSYS;
 }
 
 static int out_add_audio_effect(const struct audio_stream *stream, effect_handle_t effect)
@@ -1933,7 +1947,7 @@ static void get_capture_delay(struct omap_stream_in *in,
 {
 
     /* read frames available in kernel driver buffer */
-    size_t kernel_frames;
+    unsigned int kernel_frames;
     struct timespec tstamp;
     long buf_delay;
     long rsmp_delay;
@@ -2110,7 +2124,7 @@ static int get_next_buffer(struct resampler_buffer_provider *buffer_provider,
     if (remix)
         hw_frame_size = remix->in_chans * remix->sample_size;
     else
-        hw_frame_size = audio_stream_frame_size(&in->stream.common);
+        hw_frame_size = audio_stream_in_frame_size(&in->stream);
 
     if (in->frames_in == 0) {
         in->read_status = pcm_read(in->pcm,
@@ -2165,7 +2179,7 @@ static ssize_t read_frames(struct omap_stream_in *in, void *buffer, ssize_t fram
     if (in->remix_at_driver)
         frame_size = in->remix_at_driver->out_chans * in->remix_at_driver->sample_size;
     else
-        frame_size = audio_stream_frame_size(&in->stream.common);
+        frame_size = audio_stream_in_frame_size(&in->stream);
 
     while (frames_wr < frames) {
         size_t frames_rd = frames - frames_wr;
@@ -2281,7 +2295,7 @@ static ssize_t in_read(struct audio_stream_in *stream, void* buffer,
     int ret = 0;
     struct omap_stream_in *in = (struct omap_stream_in *)stream;
     struct omap_audio_device *adev = in->dev;
-    size_t frames_rq = bytes / audio_stream_frame_size(&stream->common);
+    size_t frames_rq = bytes / audio_stream_in_frame_size(stream);
 
     LOGFUNC("%s(%p, %p, %d)", __FUNCTION__, stream, buffer, bytes);
 
@@ -2316,7 +2330,7 @@ static ssize_t in_read(struct audio_stream_in *stream, void* buffer,
 
 exit:
     if (ret < 0)
-        usleep(bytes * 1000000 / audio_stream_frame_size(&stream->common) /
+        usleep(bytes * 1000000 / audio_stream_in_frame_size(stream) /
                in_get_sample_rate(&stream->common));
 
     pthread_mutex_unlock(&in->lock);
@@ -2416,18 +2430,19 @@ exit:
 
 
 static int adev_open_output_stream(struct audio_hw_device *dev,
-                                   audio_io_handle_t handle,
+                                   audio_io_handle_t handle __unused,
                                    audio_devices_t devices,
-                                   audio_output_flags_t flags,
+                                   audio_output_flags_t flags __unused,
                                    struct audio_config *config,
-                                   struct audio_stream_out **stream_out)
+                                   struct audio_stream_out **stream_out,
+                                   const char *address __unused)
 {
     struct omap_audio_device *ladev = (struct omap_audio_device *)dev;
     struct omap_stream_out *out;
     int ret;
 
-    LOGFUNC("%s(%p, 0x%04x,%d, 0x%04x, %d, %p)", __FUNCTION__, dev, devices,
-                        *format, *channels, *sample_rate, stream_out);
+    LOGFUNC("%s(%p, %d, 0x%04x, %d, %p)", __FUNCTION__, dev, handle,
+                        devices, flags, stream_out);
 
     out = (struct omap_stream_out *)calloc(1, sizeof(struct omap_stream_out));
     if (!out)
@@ -2461,6 +2476,7 @@ static int adev_open_output_stream(struct audio_hw_device *dev,
     out->stream.set_volume = out_set_volume;
     out->stream.write = out_write;
     out->stream.get_render_position = out_get_render_position;
+    out->stream.get_presentation_position = out_get_presentation_position;
 
     out->config = pcm_config_mm;
 
@@ -2607,7 +2623,7 @@ static int adev_set_master_volume(struct audio_hw_device *dev, float volume)
     return -ENOSYS;
 }
 
-static int adev_set_mode(struct audio_hw_device *dev, int mode)
+static int adev_set_mode(struct audio_hw_device *dev, audio_mode_t mode)
 {
     struct omap_audio_device *adev = (struct omap_audio_device *)dev;
 
@@ -2693,10 +2709,13 @@ static size_t adev_get_input_buffer_size(const struct audio_hw_device *dev,
 }
 
 static int adev_open_input_stream(struct audio_hw_device *dev,
-                                  audio_io_handle_t handle,
+                                  audio_io_handle_t handle __unused,
                                   audio_devices_t devices,
                                   struct audio_config *config,
-                                  struct audio_stream_in **stream_in)
+                                  struct audio_stream_in **stream_in,
+                                  audio_input_flags_t flags __unused,
+                                  const char *address __unused,
+                                  audio_source_t source)
 {
     struct omap_audio_device *ladev = (struct omap_audio_device *)dev;
     struct omap_stream_in *in;
@@ -2704,8 +2723,8 @@ static int adev_open_input_stream(struct audio_hw_device *dev,
     int channel_count = popcount(config->channel_mask);
     /*audioflinger expects return variable to be NULL incase of failure */
     *stream_in = NULL;
-    LOGFUNC("%s(%p, 0x%04x, %d, 0x%04x, %d, 0x%04x, %p)", __FUNCTION__, dev,
-        devices, *format, *channel_mask, *sample_rate, acoustics, stream_in);
+    LOGFUNC("%s(%p, 0x%04x, %d, 0x%04x, %d, %p)", __FUNCTION__, dev,
+        devices, config->sample_rate, config->format, channel_count, stream_in);
 
     if (check_input_parameters(config->sample_rate, config->format, channel_count) != 0)
         return -EINVAL;
@@ -2736,7 +2755,7 @@ static int adev_open_input_stream(struct audio_hw_device *dev,
     memcpy(&in->config, &pcm_config_mm_ul, sizeof(pcm_config_mm_ul));
     in->config.channels = channel_count;
 
-    in->buffer = malloc(2 * in->config.period_size * audio_stream_frame_size(&in->stream.common));
+    in->buffer = malloc(2 * in->config.period_size * audio_stream_in_frame_size(&in->stream));
     if (!in->buffer) {
         ret = -ENOMEM;
         goto err;
@@ -2760,6 +2779,7 @@ static int adev_open_input_stream(struct audio_hw_device *dev,
     in->dev = ladev;
     in->standby = 1;
     in->device = devices;
+    in->source = source;
 
     *stream_in = &in->stream;
     return 0;
