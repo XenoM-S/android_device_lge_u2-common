@@ -191,11 +191,7 @@ PRODUCT_PROPERTY_OVERRIDES += \
     dalvik.vm.dex2oat-filter=interpret-only \
     ro.config.low_ram=true
 
-# Phase 0.7 (2026-11-26): gralloc.omap4.so blob has DT_NEEDED libcorkscrew.so,
-# removed in Android 5.0. Ship the cm-11.0 (KitKat) library.
-PRODUCT_COPY_FILES += \
-    device/lge/u2-common/prebuilt/libcorkscrew.so:system/lib/libcorkscrew.so
-
-# PIE wrapper
+# PIE wrapper + gralloc fix
 PRODUCT_PACKAGES += \
-    pvrsrvinit
+    pvrsrvinit \
+    libcorkscrew

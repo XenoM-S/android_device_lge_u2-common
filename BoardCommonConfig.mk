@@ -84,8 +84,6 @@ else
     DOMX_PATH := hardware/ti/omap4xxx/domx
 endif
 
-# HWComposer
-BOARD_USE_SYSFS_VSYNC_NOTIFICATION := true
 
 # FS
 TARGET_USERIMAGES_USE_EXT4 := true
@@ -128,3 +126,9 @@ BOARD_SEPOLICY_UNION := \
 
 # CMHW
 BOARD_HARDWARE_CLASS := device/lge/u2-common/cmhw/
+
+# Ship boot image + odexed apks in /system with DEXPREOPT
+WITH_DEXPREOPT := true
+
+# Insecure adb for bring-up; verify in out/target/product/p760/root/default.prop
+ADDITIONAL_DEFAULT_PROPERTIES += ro.adb.secure=0
