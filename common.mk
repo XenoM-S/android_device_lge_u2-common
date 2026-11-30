@@ -63,9 +63,13 @@ $(call inherit-product, build/target/product/full.mk)
 
 PRODUCT_AAPT_CONFIG := normal hdpi
 
+# Wi-Fi
 PRODUCT_PACKAGES += \
     wifimac \
-    libnetcmdiface
+    libnetcmdiface \
+    libwpa_client \
+    hostapd \
+    wpa_supplicant
 
 PRODUCT_PACKAGES += \
     lights.omap4 \
